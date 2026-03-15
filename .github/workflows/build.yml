@@ -1,0 +1,90 @@
+name: Build Executables
+
+on:
+  push:
+    tags:
+      - "v*"          # z.B. git tag v1.0.0 && git push --tags
+  workflow_dispatch:  # manueller Start im GitHub UI
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux
+            artifact: dist/GuitarSetupHelper
+            upload_name: GuitarSetupHelper-Linux
+
+          - os: windows-latest
+            label: Windows
+            artifact: dist/GuitarSetupHelper.exe
+            upload_name: GuitarSetupHelper-Windows
+
+          - os: macos-latest
+            label: macOS
+            artifact: dist/GuitarSetupHelper-macOS.zip
+            upload_name: GuitarSetupHelper-macOS
+
+    runs-on: ${{ matrix.os }}
+    name: Build – ${{ matrix.label }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python 3.11 einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # aubio hat fuer 3.11 fertige Wheels auf allen Plattformen
+
+      - name: Abhaengigkeiten installieren (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          python -m pip install --upgrade pip
+          CFLAGS="-Wno-incompatible-function-pointer-types" \
+            pip install -r requirements-dev.txt
+
+      - name: Abhaengigkeiten installieren (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: PyInstaller Build
+        run: pyinstaller pickup_analyzer.spec --clean --noconfirm
+
+      - name: ZIP erstellen (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          zip -r GuitarSetupHelper-macOS.zip GuitarSetupHelper.app
+
+      - name: Artifact hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.upload_name }}
+          path: ${{ matrix.artifact }}
+          retention-days: 30
+
+  release:
+    name: GitHub Release erstellen
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Artifacts herunterladen
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Release erstellen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/GuitarSetupHelper-Linux/GuitarSetupHelper
+            artifacts/GuitarSetupHelper-Windows/GuitarSetupHelper.exe
+            artifacts/GuitarSetupHelper-macOS/GuitarSetupHelper-macOS.zip
+          generate_release_notes: true
